@@ -1,0 +1,9 @@
+__pycache__/
+*.pt
+backend/data/screenshots/
+.env
+backend/venv/
+venv/
+.DS_Store
+backend.zip
+backend.zip

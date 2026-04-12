@@ -1,0 +1,7 @@
+fastapi
+uvicorn
+Pillow
+requests
+numpy
+scikit-learn
+python-multipart

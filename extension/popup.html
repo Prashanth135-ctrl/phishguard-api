@@ -1,0 +1,535 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PhishGuard AI</title>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap');
+
+  :root {
+    --bg-primary: #0b1120;
+    --bg-secondary: #111827;
+    --bg-card: rgba(17, 24, 39, 0.7);
+    --border-glass: rgba(255, 255, 255, 0.06);
+    --text-primary: #f1f5f9;
+    --text-secondary: #94a3b8;
+    --text-muted: #64748b;
+    --cyan: #00e5ff;
+    --cyan-glow: rgba(0, 229, 255, 0.15);
+    --green: #22c55e;
+    --green-glow: rgba(34, 197, 94, 0.15);
+    --red: #ef4444;
+    --red-glow: rgba(239, 68, 68, 0.15);
+    --amber: #f59e0b;
+    --amber-glow: rgba(245, 158, 11, 0.15);
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+
+  body {
+    font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+    width: 380px;
+    min-height: 420px;
+    background: var(--bg-primary);
+    color: var(--text-primary);
+    overflow: hidden;
+  }
+
+  /* ── Subtle grid background ──────────────────────────────── */
+  body::before {
+    content: '';
+    position: fixed;
+    inset: 0;
+    background-image:
+      linear-gradient(rgba(255,255,255,0.02) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(255,255,255,0.02) 1px, transparent 1px);
+    background-size: 24px 24px;
+    pointer-events: none;
+    z-index: 0;
+  }
+
+  /* ── Header ──────────────────────────────────────────────── */
+  .header {
+    position: relative;
+    padding: 18px 20px;
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    border-bottom: 1px solid var(--border-glass);
+    backdrop-filter: blur(12px);
+    z-index: 1;
+  }
+
+  .header::after {
+    content: '';
+    position: absolute;
+    bottom: 0;
+    left: 20px;
+    right: 20px;
+    height: 1px;
+    background: linear-gradient(90deg, transparent, var(--cyan), transparent);
+    opacity: 0.3;
+  }
+
+  .shield-icon {
+    width: 42px;
+    height: 42px;
+    border-radius: 12px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 22px;
+    position: relative;
+  }
+
+  .shield-icon.safe-icon {
+    background: linear-gradient(135deg, rgba(34,197,94,0.15), rgba(0,229,255,0.1));
+    border: 1px solid rgba(34,197,94,0.2);
+    color: var(--green);
+  }
+  .shield-icon.blocked-icon {
+    background: linear-gradient(135deg, rgba(239,68,68,0.15), rgba(239,68,68,0.05));
+    border: 1px solid rgba(239,68,68,0.2);
+    color: var(--red);
+  }
+  .shield-icon.scanning-icon {
+    background: linear-gradient(135deg, rgba(0,229,255,0.12), rgba(0,229,255,0.05));
+    border: 1px solid rgba(0,229,255,0.2);
+    color: var(--cyan);
+    animation: pulse-glow 2s ease-in-out infinite;
+  }
+
+  @keyframes pulse-glow {
+    0%, 100% { box-shadow: 0 0 8px rgba(0,229,255,0.1); }
+    50% { box-shadow: 0 0 20px rgba(0,229,255,0.3); }
+  }
+
+  .header-text h1 {
+    font-size: 17px;
+    font-weight: 700;
+    letter-spacing: -0.3px;
+    background: linear-gradient(135deg, #f1f5f9, #cbd5e1);
+    -webkit-background-clip: text;
+    -webkit-text-fill-color: transparent;
+  }
+
+  .header-text .version {
+    font-size: 11px;
+    color: var(--text-muted);
+    font-weight: 500;
+    margin-top: 2px;
+  }
+
+  .status-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    margin-left: auto;
+    animation: blink 2s ease-in-out infinite;
+  }
+  .status-dot.live { background: var(--green); box-shadow: 0 0 8px var(--green); }
+  .status-dot.danger { background: var(--red); box-shadow: 0 0 8px var(--red); }
+  .status-dot.idle { background: var(--cyan); box-shadow: 0 0 8px var(--cyan); }
+
+  @keyframes blink {
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0.4; }
+  }
+
+  /* ── Main Content ────────────────────────────────────────── */
+  .content {
+    padding: 16px 20px;
+    position: relative;
+    z-index: 1;
+  }
+
+  /* ── Status Card ─────────────────────────────────────────── */
+  .status-card {
+    border-radius: 16px;
+    padding: 20px;
+    margin-bottom: 14px;
+    border: 1px solid var(--border-glass);
+    backdrop-filter: blur(8px);
+    position: relative;
+    overflow: hidden;
+    animation: fadeSlideIn 0.35s ease-out;
+  }
+
+  @keyframes fadeSlideIn {
+    from { opacity: 0; transform: translateY(8px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+
+  .status-card.safe-card {
+    background: linear-gradient(135deg, rgba(34,197,94,0.08), rgba(17,24,39,0.9));
+    border-color: rgba(34,197,94,0.15);
+  }
+  .status-card.blocked-card {
+    background: linear-gradient(135deg, rgba(239,68,68,0.1), rgba(17,24,39,0.9));
+    border-color: rgba(239,68,68,0.2);
+  }
+  .status-card.blocked-card::before {
+    content: '';
+    position: absolute;
+    inset: -1px;
+    border-radius: 16px;
+    padding: 1px;
+    background: linear-gradient(135deg, rgba(239,68,68,0.4), transparent, rgba(239,68,68,0.2));
+    mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+    mask-composite: exclude;
+    -webkit-mask-composite: xor;
+    pointer-events: none;
+    animation: borderPulse 3s ease-in-out infinite;
+  }
+  @keyframes borderPulse {
+    0%, 100% { opacity: 0.5; }
+    50% { opacity: 1; }
+  }
+  .status-card.scanning-card {
+    background: linear-gradient(135deg, rgba(0,229,255,0.05), rgba(17,24,39,0.9));
+    border-color: rgba(0,229,255,0.1);
+  }
+
+  .card-top {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 16px;
+  }
+
+  .card-info { flex: 1; }
+
+  .status-label {
+    font-size: 11px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 1.5px;
+    margin-bottom: 6px;
+  }
+  .safe-card .status-label { color: var(--green); }
+  .blocked-card .status-label { color: var(--red); }
+  .scanning-card .status-label { color: var(--cyan); }
+
+  .status-title {
+    font-size: 18px;
+    font-weight: 700;
+    letter-spacing: -0.3px;
+    line-height: 1.3;
+  }
+
+  .status-url {
+    font-size: 12px;
+    color: var(--text-muted);
+    font-family: 'SF Mono', 'Fira Code', monospace;
+    margin-top: 8px;
+    word-break: break-all;
+    line-height: 1.4;
+  }
+  .blocked-card .status-url {
+    text-decoration: line-through;
+    text-decoration-color: rgba(239,68,68,0.5);
+  }
+
+  .status-detail {
+    font-size: 12px;
+    color: var(--text-secondary);
+    margin-top: 6px;
+    line-height: 1.5;
+  }
+
+  /* ── Threat Ring (circular gauge) ────────────────────────── */
+  .threat-ring {
+    width: 72px;
+    height: 72px;
+    flex-shrink: 0;
+    position: relative;
+  }
+
+  .threat-ring svg {
+    width: 72px;
+    height: 72px;
+    transform: rotate(-90deg);
+  }
+
+  .threat-ring .ring-bg {
+    fill: none;
+    stroke: rgba(255,255,255,0.06);
+    stroke-width: 5;
+  }
+
+  .threat-ring .ring-fill {
+    fill: none;
+    stroke-width: 5;
+    stroke-linecap: round;
+    stroke-dasharray: 188.5;
+    stroke-dashoffset: 188.5;
+    transition: stroke-dashoffset 1.2s ease-out;
+    filter: drop-shadow(0 0 4px currentColor);
+  }
+  .safe-ring .ring-fill { stroke: var(--green); color: var(--green); }
+  .blocked-ring .ring-fill { stroke: var(--red); color: var(--red); }
+  .scanning-ring .ring-fill { stroke: var(--cyan); color: var(--cyan); animation: spin-ring 2s linear infinite; }
+
+  @keyframes spin-ring {
+    from { stroke-dashoffset: 188.5; }
+    to { stroke-dashoffset: 47.1; }
+  }
+
+  .ring-text {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .ring-percent {
+    font-size: 16px;
+    font-weight: 800;
+    line-height: 1;
+  }
+  .safe-ring .ring-percent { color: var(--green); }
+  .blocked-ring .ring-percent { color: var(--red); }
+  .scanning-ring .ring-percent { color: var(--cyan); }
+
+  .ring-label {
+    font-size: 8px;
+    text-transform: uppercase;
+    letter-spacing: 1px;
+    color: var(--text-muted);
+    margin-top: 2px;
+    font-weight: 600;
+  }
+
+  /* ── Threat Flags / Model Badges ─────────────────────────── */
+  .flags-section {
+    margin-top: 14px;
+  }
+
+  .flags-title {
+    font-size: 10px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 1.2px;
+    color: var(--text-muted);
+    margin-bottom: 8px;
+  }
+
+  .flags-wrap {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .flag-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 5px 10px;
+    border-radius: 8px;
+    font-size: 11px;
+    font-weight: 500;
+    border: 1px solid var(--border-glass);
+    backdrop-filter: blur(4px);
+    animation: fadeSlideIn 0.4s ease-out both;
+  }
+
+  .flag-pill:nth-child(2) { animation-delay: 0.05s; }
+  .flag-pill:nth-child(3) { animation-delay: 0.1s; }
+  .flag-pill:nth-child(4) { animation-delay: 0.15s; }
+
+  .flag-pill.danger {
+    background: rgba(239,68,68,0.08);
+    border-color: rgba(239,68,68,0.2);
+    color: #fca5a5;
+  }
+  .flag-pill.success {
+    background: rgba(34,197,94,0.08);
+    border-color: rgba(34,197,94,0.15);
+    color: #86efac;
+  }
+  .flag-pill.info {
+    background: rgba(0,229,255,0.06);
+    border-color: rgba(0,229,255,0.12);
+    color: #67e8f9;
+  }
+
+  .flag-dot {
+    width: 5px;
+    height: 5px;
+    border-radius: 50%;
+    flex-shrink: 0;
+  }
+  .danger .flag-dot { background: var(--red); box-shadow: 0 0 4px var(--red); }
+  .success .flag-dot { background: var(--green); box-shadow: 0 0 4px var(--green); }
+  .info .flag-dot { background: var(--cyan); box-shadow: 0 0 4px var(--cyan); }
+
+  /* ── Model bar ───────────────────────────────────────────── */
+  .model-bar {
+    display: flex;
+    gap: 8px;
+    margin-top: 14px;
+    animation: fadeSlideIn 0.5s ease-out 0.2s both;
+  }
+
+  .model-chip {
+    flex: 1;
+    text-align: center;
+    padding: 8px 6px;
+    border-radius: 10px;
+    border: 1px solid var(--border-glass);
+    backdrop-filter: blur(4px);
+    background: rgba(17,24,39,0.5);
+  }
+
+  .model-chip .model-name {
+    font-size: 10px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 1px;
+    color: var(--text-secondary);
+  }
+
+  .model-chip .model-status {
+    font-size: 14px;
+    margin-top: 3px;
+  }
+
+  .model-chip.active { border-color: rgba(34,197,94,0.2); }
+  .model-chip.active .model-name { color: var(--green); }
+  .model-chip.inactive { border-color: rgba(100,116,139,0.15); }
+  .model-chip.inactive .model-name { color: var(--text-muted); }
+
+  /* ── Tier badge ──────────────────────────────────────────── */
+  .tier-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    margin-top: 12px;
+    padding: 5px 12px;
+    border-radius: 8px;
+    font-size: 11px;
+    font-weight: 500;
+    background: rgba(255,255,255,0.04);
+    border: 1px solid var(--border-glass);
+    color: var(--text-secondary);
+  }
+
+  .tier-badge .tier-num {
+    font-weight: 700;
+    color: var(--cyan);
+  }
+
+  /* ── Proceed Anyway button ───────────────────────────────── */
+  .proceed-btn {
+    width: 100%;
+    margin-top: 14px;
+    padding: 11px;
+    background: transparent;
+    border: 1px solid rgba(239,68,68,0.3);
+    border-radius: 10px;
+    color: #fca5a5;
+    font-family: 'Inter', sans-serif;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: all 0.25s ease;
+    letter-spacing: 0.2px;
+  }
+  .proceed-btn:hover {
+    background: rgba(239,68,68,0.08);
+    border-color: rgba(239,68,68,0.5);
+    color: #fee2e2;
+  }
+
+  /* ── Footer ──────────────────────────────────────────────── */
+  .footer {
+    padding: 12px 20px;
+    border-top: 1px solid var(--border-glass);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    position: relative;
+    z-index: 1;
+  }
+
+  .footer-left {
+    font-size: 10px;
+    color: var(--text-muted);
+    font-weight: 500;
+  }
+
+  .footer-models {
+    display: flex;
+    gap: 10px;
+    font-size: 10px;
+    font-weight: 600;
+    color: var(--text-muted);
+  }
+
+  .footer-models span {
+    opacity: 0.6;
+    transition: opacity 0.2s;
+  }
+  .footer-models span:hover { opacity: 1; }
+  .footer-divider { opacity: 0.2 !important; }
+</style>
+</head>
+<body>
+
+<!-- Header - dynamically colored by state -->
+<div class="header" id="header">
+  <div class="shield-icon scanning-icon" id="shield-icon">🛡</div>
+  <div class="header-text">
+    <h1>PhishGuard AI</h1>
+    <div class="version">Multi-Modal Threat Detection v2.0</div>
+  </div>
+  <div class="status-dot idle" id="status-dot"></div>
+</div>
+
+<!-- Main content area - populated by JS -->
+<div class="content" id="status-area">
+  <!-- Default scanning state -->
+  <div class="status-card scanning-card">
+    <div class="card-top">
+      <div class="card-info">
+        <div class="status-label">Monitoring</div>
+        <div class="status-title">Scanning Active</div>
+        <div class="status-detail">Navigate to any website to analyze it in real-time using our AI ensemble.</div>
+      </div>
+      <div class="threat-ring scanning-ring">
+        <svg viewBox="0 0 72 72">
+          <circle class="ring-bg" cx="36" cy="36" r="30"/>
+          <circle class="ring-fill" cx="36" cy="36" r="30"/>
+        </svg>
+        <div class="ring-text">
+          <div class="ring-percent">—</div>
+          <div class="ring-label">Threat</div>
+        </div>
+      </div>
+    </div>
+    <div class="model-bar">
+      <div class="model-chip active"><div class="model-name">BERT</div><div class="model-status">✓</div></div>
+      <div class="model-chip active"><div class="model-name">GNN</div><div class="model-status">✓</div></div>
+      <div class="model-chip active"><div class="model-name">CNN</div><div class="model-status">✓</div></div>
+    </div>
+  </div>
+</div>
+
+<!-- Footer -->
+<div class="footer">
+  <div class="footer-left">Protected by AI</div>
+  <div class="footer-models">
+    <span>BERT</span>
+    <span class="footer-divider">|</span>
+    <span>GNN</span>
+    <span class="footer-divider">|</span>
+    <span>CNN</span>
+  </div>
+</div>
+
+<script src="popup.js"></script>
+</body>
+</html>
