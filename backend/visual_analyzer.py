@@ -15,7 +15,13 @@
 
 from __future__ import annotations
 
-from playwright.async_api import async_playwright
+try:
+    from playwright.async_api import async_playwright
+    PLAYWRIGHT_AVAILABLE = True
+except ImportError:
+    PLAYWRIGHT_AVAILABLE = False
+    print("[PhishGuard] Playwright not available — skipping cloud screenshot testing")
+
 from PIL import Image
 import io
 
@@ -27,6 +33,9 @@ async def take_screenshot(url: str) -> bytes | None:
 
     Returns: screenshot as bytes, or None if it fails.
     """
+    if not PLAYWRIGHT_AVAILABLE:
+        return None
+
     try:
         async with async_playwright() as p:
             browser = await p.chromium.launch(headless=True)
