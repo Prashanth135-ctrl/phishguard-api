@@ -1,17 +1,19 @@
 {
   "manifest_version": 3,
   "name": "PhishGuard AI",
-  "version": "2.0",
-  "description": "Adaptive ML-based phishing detection — BERT + GNN + CNN ensemble",
+  "version": "3.0",
+  "description": "Adaptive ML-based phishing detection with feedback-driven retraining — BERT + GNN + CNN ensemble",
   "permissions": [
     "tabs",
     "storage",
     "webNavigation",
-    "declarativeNetRequest"
+    "alarms",
+    "notifications",
+    "activeTab",
+    "scripting"
   ],
   "host_permissions": [
-    "<all_urls>",
-    "https://phishguard-api.onrender.com/*"
+    "<all_urls>"
   ],
   "background": {
     "service_worker": "background.js"

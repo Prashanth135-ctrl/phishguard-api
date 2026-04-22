@@ -1,124 +1,183 @@
 # ============================================================
 # PhishGuard AI - gnn/gnn_model.py
-# Defines the Graph Neural Network architecture.
-# Uses PyTorch Geometric if available, falls back to simple MLP.
+# GNN + MLP model definitions for phishing graph classification.
 #
-# From architecture doc 3.1:
-#   Architecture: 3-layer GCN (→ MLP fallback)
-#   Input: Domain feature graph (12-dim nodes)
-#   Output: P_gnn ∈ [0,1]
-#   Weight: 0.35 in ensemble
-#   Latency: ~30ms
+# PhishGNN: 3-layer GCN with global_mean_pool → Linear → Sigmoid
+#   GCNConv(12→64) → ReLU → GCNConv(64→32) → ReLU →
+#   GCNConv(32→16) → global_mean_pool → Linear(16→1) → Sigmoid
+#
+# PhishMLP: Fallback for single URL or when torch_geometric unavailable
+#   Linear(12→64) → ReLU → Dropout(0.3) → Linear(64→1) → Sigmoid
 # ============================================================
 
+from __future__ import annotations
+
+import os
+import logging
+from typing import Optional
+
 import torch
+import torch.nn as nn
 import torch.nn.functional as F
-from torch.nn import Linear, Dropout, BatchNorm1d
 
-INPUT_DIM  = 12   # number of features per domain node (doc 3.4)
-HIDDEN_DIM = 64
-OUTPUT_DIM = 2    # 0 = legitimate, 1 = phishing
+logger = logging.getLogger("phishguard.gnn.model")
 
-# Try to import PyTorch Geometric (for the full GCN)
+INPUT_DIM: int = 12   # 12-dim node features
+HIDDEN_DIM: int = 64
+OUTPUT_DIM: int = 1   # binary: sigmoid output
+
+# ── Try importing PyTorch Geometric ──────────────────────────────────
+PYGEOM_AVAILABLE: bool = False
 try:
-    from torch_geometric.nn import GCNConv, global_mean_pool, global_max_pool
+    from torch_geometric.nn import GCNConv, global_mean_pool
     PYGEOM_AVAILABLE = True
-    print("[PhishGuard] PyTorch Geometric found — using full GCN model")
+    logger.info("PyTorch Geometric found — using full GCN model")
 except ImportError:
     PYGEOM_AVAILABLE = False
-    print("[PhishGuard] PyTorch Geometric not found — using MLP fallback (still works well)")
+    logger.info("PyTorch Geometric not found — using MLP fallback")
 
 
-# ── Full GCN Model (best accuracy, requires torch_geometric) ─────────────────
+# ── PhishGNN: Full 3-layer Graph Convolutional Network ───────────────
 if PYGEOM_AVAILABLE:
-    class PhishGNN(torch.nn.Module):
+    class PhishGNN(nn.Module):
         """
-        3-layer Graph Convolutional Network (from architecture doc 3.1).
-        Learns from both node features AND the graph structure.
-        Accuracy: ~96% on PhishTank dataset.
+        3-layer GCN for graph-level phishing classification.
+        Architecture from spec:
+          GCNConv(12→64) → ReLU → GCNConv(64→32) → ReLU →
+          GCNConv(32→16) → global_mean_pool → Linear(16→1) → Sigmoid
         """
-        def __init__(self):
-            super().__init__()
-            self.conv1 = GCNConv(INPUT_DIM, HIDDEN_DIM)
-            self.bn1   = BatchNorm1d(HIDDEN_DIM)
-            self.conv2 = GCNConv(HIDDEN_DIM, HIDDEN_DIM)
-            self.bn2   = BatchNorm1d(HIDDEN_DIM)
-            self.conv3 = GCNConv(HIDDEN_DIM, HIDDEN_DIM // 2)
-            self.bn3   = BatchNorm1d(HIDDEN_DIM // 2)
-            self.drop  = Dropout(p=0.4)
-            self.fc1   = Linear(HIDDEN_DIM, HIDDEN_DIM // 2)
-            self.fc2   = Linear(HIDDEN_DIM // 2, OUTPUT_DIM)
 
-        def forward(self, x, edge_index, batch=None):
-            x = F.relu(self.bn1(self.conv1(x, edge_index)))
-            x = self.drop(x)
-            x = F.relu(self.bn2(self.conv2(x, edge_index)))
-            x = self.drop(x)
-            x = F.relu(self.bn3(self.conv3(x, edge_index)))
+        def __init__(
+            self,
+            in_channels: int = INPUT_DIM,
+            hidden: int = HIDDEN_DIM,
+            out_channels: int = OUTPUT_DIM,
+        ) -> None:
+            super().__init__()
+            self.conv1 = GCNConv(in_channels, hidden)         # 12 → 64
+            self.conv2 = GCNConv(hidden, hidden // 2)         # 64 → 32
+            self.conv3 = GCNConv(hidden // 2, hidden // 4)    # 32 → 16
+            self.fc = nn.Linear(hidden // 4, out_channels)    # 16 → 1
+
+        def forward(
+            self,
+            x: torch.Tensor,
+            edge_index: torch.Tensor,
+            batch: Optional[torch.Tensor] = None,
+        ) -> torch.Tensor:
+            # Handle empty edge_index
+            if edge_index.numel() == 0:
+                edge_index = torch.zeros((2, 0), dtype=torch.long, device=x.device)
+
+            x = F.relu(self.conv1(x, edge_index))
+            x = F.relu(self.conv2(x, edge_index))
+            x = F.relu(self.conv3(x, edge_index))
 
             if batch is None:
-                batch = torch.zeros(x.size(0), dtype=torch.long)
+                batch = torch.zeros(x.size(0), dtype=torch.long, device=x.device)
 
-            x = torch.cat([global_mean_pool(x, batch),
-                           global_max_pool(x, batch)], dim=1)
-            x = F.relu(self.fc1(x))
-            x = self.drop(x)
-            return F.log_softmax(self.fc2(x), dim=1)
+            x = global_mean_pool(x, batch)      # (batch_size, 16)
+            x = self.fc(x)                       # (batch_size, 1)
+            return torch.sigmoid(x)              # [0, 1]
 
-        def predict_proba(self, x, edge_index, batch=None) -> float:
+        def predict_proba(
+            self,
+            x: torch.Tensor,
+            edge_index: torch.Tensor,
+            batch: Optional[torch.Tensor] = None,
+        ) -> float:
             """Return P_gnn ∈ [0,1] — probability of phishing."""
             self.eval()
             with torch.no_grad():
-                log_probs = self.forward(x, edge_index, batch)
-                return torch.exp(log_probs)[0, 1].item()
+                output = self.forward(x, edge_index, batch)
+                return output.squeeze().item()
 
 
-# ── Fallback MLP (good accuracy, no extra install needed) ────────────────────
-class PhishMLP(torch.nn.Module):
+# ── PhishMLP: Fallback for single URL or no torch_geometric ──────────
+class PhishMLP(nn.Module):
     """
-    Simple Multi-Layer Perceptron fallback.
-    Works without torch_geometric.
-    Accuracy: ~88% — still good for a demo.
+    MLP fallback for phishing classification.
+    Used when torch_geometric is unavailable or graph has < 2 nodes.
+    Architecture: Linear(12→64) → ReLU → Dropout(0.3) → Linear(64→1) → Sigmoid
     """
-    def __init__(self):
+
+    def __init__(self, in_channels: int = INPUT_DIM) -> None:
         super().__init__()
-        # Use LayerNorm instead of BatchNorm1d (works with batch_size=1)
-        self.net = torch.nn.Sequential(
-            Linear(INPUT_DIM * 2, 64),
-            torch.nn.ReLU(),
-            torch.nn.LayerNorm(64),
-            Dropout(0.3),
-            Linear(64, 32),
-            torch.nn.ReLU(),
-            Linear(32, OUTPUT_DIM)
+        self.net = nn.Sequential(
+            nn.Linear(in_channels, 64),
+            nn.ReLU(),
+            nn.Dropout(0.3),
+            nn.Linear(64, 1),
         )
 
-    def forward(self, x, edge_index=None, batch=None):
-        # Pool all node features using both mean and max for richer representation
-        x_mean = x.mean(dim=0, keepdim=True)
-        x_max  = x.max(dim=0, keepdim=True).values
-        x_pooled = torch.cat([x_mean, x_max], dim=1)
-        return F.log_softmax(self.net(x_pooled), dim=1)
+    def forward(
+        self,
+        x: torch.Tensor,
+        edge_index: Optional[torch.Tensor] = None,
+        batch: Optional[torch.Tensor] = None,
+    ) -> torch.Tensor:
+        # Pool all node features to single vector via mean
+        if x.dim() == 2 and x.size(0) > 1:
+            x = x.mean(dim=0, keepdim=True)
+        elif x.dim() == 1:
+            x = x.unsqueeze(0)
+        out = self.net(x)
+        return torch.sigmoid(out)
 
-    def predict_proba(self, x, edge_index=None, batch=None) -> float:
+    def predict_proba(
+        self,
+        x: torch.Tensor,
+        edge_index: Optional[torch.Tensor] = None,
+        batch: Optional[torch.Tensor] = None,
+    ) -> float:
         """Return P_gnn ∈ [0,1] — probability of phishing."""
         self.eval()
         with torch.no_grad():
-            return torch.exp(self.forward(x))[0, 1].item()
+            output = self.forward(x, edge_index, batch)
+            return output.squeeze().item()
 
 
-def load_model(model_path: str = None):
-    """Load the trained model. Falls back to untrained if no weights file found."""
-    model = PhishGNN() if PYGEOM_AVAILABLE else PhishMLP()
+# ── Model loading utility ────────────────────────────────────────────
+def load_gnn_model(model_path: Optional[str] = None) -> Optional[nn.Module]:
+    """
+    Load GNN or MLP model with optional trained weights.
+    Returns model in eval mode, or None if creation fails.
+    """
+    model: Optional[nn.Module] = None
 
-    if model_path:
+    try:
+        model = PhishGNN() if PYGEOM_AVAILABLE else PhishMLP()
+    except Exception as e:
+        logger.error(f"GNN model creation failed: {e}")
         try:
-            state = torch.load(model_path, map_location='cpu', weights_only=True)
-            model.load_state_dict(state)
-            print(f"[PhishGuard] GNN weights loaded from {model_path}")
-        except Exception as e:
-            print(f"[PhishGuard] Could not load GNN weights: {e}")
-            print("[PhishGuard] Using feature-based scoring (still functional)")
+            model = PhishMLP()
+        except Exception as e2:
+            logger.error(f"MLP fallback creation also failed: {e2}")
+            return None
 
-    model.eval()
+    if model_path and os.path.exists(model_path):
+        try:
+            state = torch.load(model_path, map_location="cpu", weights_only=True)
+            model.load_state_dict(state)
+            logger.info(f"GNN weights loaded from {model_path}")
+        except RuntimeError as e:
+            logger.warning(f"GNN weights mismatch (architecture changed?): {e}")
+        except Exception as e:
+            logger.warning(f"GNN weight load failed: {e}")
+    elif model_path:
+        logger.info(f"GNN weights file not found: {model_path}")
+    else:
+        logger.info("No GNN weights path — using untrained model")
+
+    try:
+        model.eval()
+    except Exception as e:
+        logger.error(f"GNN eval() failed: {e}")
+        return None
+
     return model
+
+
+# Legacy alias
+def load_model(model_path: Optional[str] = None) -> Optional[nn.Module]:
+    return load_gnn_model(model_path)

@@ -1,9 +1,22 @@
-__pycache__/
-*.pt
-backend/data/screenshots/
-.env
-backend/venv/
+# Python
 venv/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+
+# Data & Models (Keep these local)
+backend/data/
+backend/logs/
+backend/bert_weights/
+backend/gnn/gnn_weights.pt
+backend/cnn/cnn_weights.pt
+backend/data/*.pt
+backend/data/model_version.json
+
+# OS
 .DS_Store
-backend.zip
-backend.zip
+.env
+
+# Playwright
+/ms-playwright/

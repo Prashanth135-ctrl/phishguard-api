@@ -1,0 +1,13 @@
+services:
+  - type: web
+    name: phishguard-api
+    env: docker
+    region: oregon
+    plan: standard # The "standard" tier (2GB RAM) is recommended because PyTorch and Playwright can exceed the 512MB limit of the free tier.
+    dockerfilePath: ./backend/Dockerfile
+    dockerContext: ./backend
+    healthCheckPath: /health
+    autoDeploy: false
+    envVars:
+      - key: PORT
+        value: 8000

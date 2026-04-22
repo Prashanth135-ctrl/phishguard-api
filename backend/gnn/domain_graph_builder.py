@@ -1,182 +1,303 @@
 # ============================================================
 # PhishGuard AI - gnn/domain_graph_builder.py
-# Builds a graph of domain relationships.
-# Nodes = domains, Edges = shared IP / suspicious TLD
+# Builds graph representations for GNN inference + training.
 #
-# From architecture doc 3.4:
-#   12-dimensional feature vector per domain node
-#   Graph edges when domains share IP or suspicious TLD
+# Node features (12-dim per URL):
+#   [url_len_norm, domain_len_norm, subdomain_count_norm,
+#    shannon_entropy_norm, digit_ratio, hyphen_count_norm,
+#    phishing_keyword_hits_norm, suspicious_tld_binary,
+#    ip_as_hostname_binary, has_https_binary,
+#    path_depth_norm, query_string_len_norm]
+#
+# Edges: shared suspicious TLD + shared IP (async DNS)
 # ============================================================
 
 from __future__ import annotations
 
-import socket
 import re
 import math
+import asyncio
+import logging
+import socket
+from typing import Dict, List, Optional, Tuple
 from urllib.parse import urlparse
 
-# ── Feature extraction: 12 numbers that describe a domain ────────────────────
+import numpy as np
 
-def shannon_entropy(s: str) -> float:
+logger = logging.getLogger("phishguard.gnn.graph_builder")
+
+# ── Constants ────────────────────────────────────────────────────────
+SUSPICIOUS_TLDS = frozenset({
+    ".xyz", ".tk", ".ml", ".ga", ".cf",
+    ".gq", ".pw", ".top", ".click",
+})
+
+PHISHING_KEYWORDS = frozenset({
+    "login", "verify", "secure", "update", "account",
+    "banking", "signin", "reset", "confirm", "suspend",
+    "webscr", "cmd", "payment", "alert",
+})
+
+_re_ip = re.compile(r"^\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}$")
+
+
+class DomainGraphBuilder:
     """
-    Measure randomness of a string using Shannon entropy.
-    High entropy = looks random = suspicious.
-    Feature #4 in architecture doc table 3.4.
+    Builds PyTorch Geometric Data objects from URL lists.
+    Each URL becomes a node with 12-dim feature vector.
+    Edges are created from shared IP addresses and shared TLDs.
     """
-    if not s:
-        return 0.0
-    prob = [s.count(c) / len(s) for c in set(s)]
-    return -sum(p * math.log2(p) for p in prob if p > 0)
 
-SUSPICIOUS_TLDS = {
-    '.xyz', '.tk', '.ml', '.ga', '.cf', '.gq', '.top',
-    '.zip', '.click', '.pw', '.cc', '.biz', '.info'
-}
+    def __init__(self) -> None:
+        self._re_ip = _re_ip
 
-PHISHING_KEYWORDS = [
-    'login', 'secure', 'verify', 'account', 'update', 'confirm',
-    'banking', 'paypal', 'signin', 'password', 'suspend', 'alert'
-]
+    def extract_node_features(self, url: str) -> np.ndarray:
+        """
+        Extract 12-dim feature vector from a URL.
 
-def extract_domain_features(url: str) -> list:
-    """
-    Extract 12 numerical features from a URL.
-    These are used as node features in the GNN.
+        Returns np.ndarray of shape (12,) with values in [0, 1].
+        """
+        try:
+            parsed = urlparse(url if "://" in url else f"http://{url}")
+        except Exception:
+            return np.zeros(12, dtype=np.float32)
 
-    Feature vector (from architecture doc 3.4):
-      #1  URL length (normalized)       [0, 1]
-      #2  Domain length                 [0, 1]
-      #3  Subdomain count               [0, 1]
-      #4  Shannon entropy               [0, 1]
-      #5  Digit ratio in domain         [0, 1]
-      #6  Hyphen count                  [0, 1]
-      #7  Phishing keyword hits         [0, 1]
-      #8  Suspicious TLD                {0, 1}
-      #9  IP as hostname                {0, 1}
-      #10 Uses HTTPS                    {0, 1}
-      #11 Path depth                    [0, 1]
-      #12 Query string length           [0, 1]
-    """
-    features = []
-    try:
-        parsed = urlparse(url if url.startswith('http') else 'http://' + url)
-        host   = parsed.hostname or url
-        path   = parsed.path.lower()
-        full   = url.lower()
+        hostname: str = (parsed.hostname or "").lower()
+        path: str = parsed.path or ""
+        query: str = parsed.query or ""
+        scheme: str = parsed.scheme or ""
 
-        # 1. URL length (normalized 0-1)
-        features.append(min(len(url) / 200.0, 1.0))
+        # 1. url_len_norm (normalized by 500)
+        url_len_norm = min(len(url) / 500.0, 1.0)
 
-        # 2. Domain length
-        features.append(min(len(host) / 50.0, 1.0))
+        # 2. domain_len_norm (normalized by 100)
+        domain_len_norm = min(len(hostname) / 100.0, 1.0)
 
-        # 3. Number of subdomains
-        parts = host.split('.')
-        features.append(min((len(parts) - 2) / 5.0, 1.0))
+        # 3. subdomain_count_norm
+        parts = hostname.split(".")
+        subdomain_count = max(0, len(parts) - 2)
+        subdomain_count_norm = min(subdomain_count / 10.0, 1.0)
 
-        # 4. Shannon entropy of domain (how random it looks)
-        features.append(shannon_entropy(host) / 5.0)
+        # 4. shannon_entropy_norm (normalized by 5.0)
+        entropy = self._shannon_entropy(hostname)
+        shannon_entropy_norm = min(entropy / 5.0, 1.0)
 
-        # 5. Ratio of digits in domain
-        digit_ratio = sum(c.isdigit() for c in host) / max(len(host), 1)
-        features.append(digit_ratio)
+        # 5. digit_ratio
+        digit_ratio = 0.0
+        if hostname:
+            digits = sum(1 for c in hostname if c.isdigit())
+            digit_ratio = digits / len(hostname)
 
-        # 6. Number of hyphens
-        features.append(min(host.count('-') / 5.0, 1.0))
+        # 6. hyphen_count_norm
+        hyphen_count = hostname.count("-")
+        hyphen_count_norm = min(hyphen_count / 10.0, 1.0)
 
-        # 7. Suspicious keyword matches
-        kw_hits = sum(1 for k in PHISHING_KEYWORDS if k in full)
-        features.append(min(kw_hits / 5.0, 1.0))
+        # 7. phishing_keyword_hits_norm
+        url_lower = url.lower()
+        keyword_hits = sum(1 for kw in PHISHING_KEYWORDS if kw in url_lower)
+        phishing_keyword_hits_norm = min(keyword_hits / 5.0, 1.0)
 
-        # 8. Suspicious TLD (1.0 = yes, 0.0 = no)
-        tld = '.' + host.split('.')[-1] if '.' in host else ''
-        features.append(1.0 if tld in SUSPICIOUS_TLDS else 0.0)
+        # 8. suspicious_tld_binary
+        suspicious_tld_binary = 0.0
+        for tld in SUSPICIOUS_TLDS:
+            if hostname.endswith(tld):
+                suspicious_tld_binary = 1.0
+                break
 
-        # 9. IP address as host (1.0 = yes)
-        is_ip = bool(re.match(r'^\d{1,3}(\.\d{1,3}){3}$', host))
-        features.append(1.0 if is_ip else 0.0)
+        # 9. ip_as_hostname_binary
+        ip_as_hostname_binary = 1.0 if self._re_ip.match(hostname) else 0.0
 
-        # 10. Uses HTTPS (1.0 = yes, safer)
-        features.append(1.0 if url.startswith('https') else 0.0)
+        # 10. has_https_binary
+        has_https_binary = 1.0 if scheme == "https" else 0.0
 
-        # 11. Path depth (slashes)
-        features.append(min(path.count('/') / 6.0, 1.0))
+        # 11. path_depth_norm
+        path_segments = [s for s in path.split("/") if s]
+        path_depth_norm = min(len(path_segments) / 10.0, 1.0)
 
-        # 12. Query string length
-        qs = parsed.query or ''
-        features.append(min(len(qs) / 100.0, 1.0))
+        # 12. query_string_len_norm
+        query_string_len_norm = min(len(query) / 500.0, 1.0)
 
-    except Exception:
-        features = [0.0] * 12
+        features = np.array([
+            url_len_norm,
+            domain_len_norm,
+            subdomain_count_norm,
+            shannon_entropy_norm,
+            digit_ratio,
+            hyphen_count_norm,
+            phishing_keyword_hits_norm,
+            suspicious_tld_binary,
+            ip_as_hostname_binary,
+            has_https_binary,
+            path_depth_norm,
+            query_string_len_norm,
+        ], dtype=np.float32)
 
-    # Ensure exactly 12 features
-    features = features[:12] + [0.0] * max(0, 12 - len(features))
-    return features
+        return features
+
+    def _shannon_entropy(self, s: str) -> float:
+        """Compute Shannon entropy of a string."""
+        if not s:
+            return 0.0
+        length = len(s)
+        freq: Dict[str, int] = {}
+        for c in s:
+            freq[c] = freq.get(c, 0) + 1
+        return -sum(
+            (count / length) * math.log2(count / length)
+            for count in freq.values()
+            if count > 0
+        )
+
+    async def _resolve_ips(self, domains: List[str]) -> Dict[str, str]:
+        """
+        Async DNS resolution for a list of domains.
+        Returns dict mapping domain → IP address.
+        """
+        results: Dict[str, str] = {}
+        loop = asyncio.get_event_loop()
+
+        async def resolve_one(domain: str) -> Tuple[str, str]:
+            try:
+                ip = await asyncio.wait_for(
+                    loop.run_in_executor(None, socket.gethostbyname, domain),
+                    timeout=2.0,
+                )
+                return domain, ip
+            except Exception:
+                return domain, ""
+
+        tasks = [resolve_one(d) for d in domains]
+        resolved = await asyncio.gather(*tasks, return_exceptions=True)
+        for item in resolved:
+            if isinstance(item, tuple):
+                domain, ip = item
+                if ip:
+                    results[domain] = ip
+        return results
+
+    def _add_shared_ip_edges(
+        self, domains: List[str], ips: Dict[str, str]
+    ) -> List[Tuple[int, int]]:
+        """
+        Create edges between nodes that share the same IP address.
+        Returns list of (src, dst) index pairs.
+        """
+        edges: List[Tuple[int, int]] = []
+        # Group domain indices by IP
+        ip_to_indices: Dict[str, List[int]] = {}
+        for idx, domain in enumerate(domains):
+            ip = ips.get(domain, "")
+            if ip:
+                ip_to_indices.setdefault(ip, []).append(idx)
+
+        # Create edges between all nodes sharing an IP
+        for ip, indices in ip_to_indices.items():
+            for i in range(len(indices)):
+                for j in range(i + 1, len(indices)):
+                    edges.append((indices[i], indices[j]))
+                    edges.append((indices[j], indices[i]))  # bidirectional
+
+        return edges
+
+    def _add_shared_tld_edges(self, domains: List[str]) -> List[Tuple[int, int]]:
+        """
+        Create edges between nodes that share the same suspicious TLD.
+        """
+        edges: List[Tuple[int, int]] = []
+        tld_to_indices: Dict[str, List[int]] = {}
+
+        for idx, domain in enumerate(domains):
+            for tld in SUSPICIOUS_TLDS:
+                if domain.endswith(tld):
+                    tld_to_indices.setdefault(tld, []).append(idx)
+                    break
+
+        for tld, indices in tld_to_indices.items():
+            for i in range(len(indices)):
+                for j in range(i + 1, len(indices)):
+                    edges.append((indices[i], indices[j]))
+                    edges.append((indices[j], indices[i]))
+
+        return edges
+
+    def build_graph(self, urls: List[str], resolve_dns: bool = False) -> dict:
+        """
+        Build a graph dict from a list of URLs.
+
+        Returns dict with:
+          - features: np.ndarray of shape (N, 12)
+          - edges: List of (src, dst) pairs
+          - node_count: int
+          - edge_count: int
+          - domains: List[str]
+        """
+        if not urls:
+            return {
+                "features": np.zeros((1, 12), dtype=np.float32),
+                "edges": [],
+                "node_count": 0,
+                "edge_count": 0,
+                "domains": [],
+            }
+
+        # Extract features for each URL
+        features = np.array(
+            [self.extract_node_features(url) for url in urls],
+            dtype=np.float32,
+        )
+
+        # Extract domains
+        domains: List[str] = []
+        for url in urls:
+            try:
+                parsed = urlparse(url if "://" in url else f"http://{url}")
+                domains.append((parsed.hostname or "").lower())
+            except Exception:
+                domains.append("")
+
+        # Build edges from shared TLDs (synchronous, fast)
+        edges = self._add_shared_tld_edges(domains)
+
+        # Optionally resolve DNS for shared IP edges
+        if resolve_dns and len(domains) > 1:
+            try:
+                loop = asyncio.get_event_loop()
+                if loop.is_running():
+                    # Already in async context
+                    pass
+                else:
+                    ips = loop.run_until_complete(self._resolve_ips(domains))
+                    edges.extend(self._add_shared_ip_edges(domains, ips))
+            except RuntimeError:
+                pass  # Cannot resolve in this context
+
+        return {
+            "features": features,
+            "edges": edges,
+            "node_count": len(urls),
+            "edge_count": len(edges),
+            "domains": domains,
+        }
+
+    def build_single_node_graph(self, url: str) -> dict:
+        """
+        Build a single-node graph for MLP fallback path.
+        Used when a graph has fewer than 2 nodes.
+        """
+        features = self.extract_node_features(url).reshape(1, -1)
+        return {
+            "features": features,
+            "edges": [],
+            "node_count": 1,
+            "edge_count": 0,
+            "domains": [url],
+        }
 
 
-def resolve_ip(domain: str) -> str | None:
-    """Get the IP address for a domain. Used to find shared hosting."""
-    try:
-        clean = domain.split('/')[0].replace('www.', '')
-        return socket.gethostbyname(clean)
-    except Exception:
-        return None
+# ── Legacy compatibility wrapper ─────────────────────────────────────
+_builder = DomainGraphBuilder()
 
 
-def get_domain_from_url(url: str) -> str:
-    """Extract root domain from a URL. E.g. https://login.paypal.com → paypal.com"""
-    try:
-        h = urlparse(url if url.startswith('http') else 'http://' + url).hostname or url
-        parts = h.split('.')
-        return '.'.join(parts[-2:]) if len(parts) >= 2 else h
-    except Exception:
-        return url
-
-
-def build_domain_graph(urls: list) -> dict:
-    """
-    Build a graph from a list of URLs.
-    Returns: { nodes, edges, features, node_count, edge_count }
-
-    Edges are created when two domains (from architecture doc 3.4):
-    - Share the same IP address (same server = same criminal infrastructure)
-    - Share a suspicious TLD (correlated threat actors)
-    """
-    nodes     = list(set(get_domain_from_url(u) for u in urls))
-    node_idx  = {n: i for i, n in enumerate(nodes)}
-    features  = [extract_domain_features(n) for n in nodes]
-    edges     = []
-
-    # Shared IP edges
-    ip_map: dict = {}
-    for n in nodes:
-        ip = resolve_ip(n)
-        if ip:
-            ip_map.setdefault(ip, []).append(node_idx[n])
-
-    for ip, idxs in ip_map.items():
-        for i in range(len(idxs)):
-            for j in range(i + 1, len(idxs)):
-                edges.append([idxs[i], idxs[j]])
-                edges.append([idxs[j], idxs[i]])
-
-    # Shared suspicious TLD edges
-    tld_map: dict = {}
-    for n, idx in node_idx.items():
-        tld = '.' + n.split('.')[-1] if '.' in n else ''
-        if tld in SUSPICIOUS_TLDS:
-            tld_map.setdefault(tld, []).append(idx)
-
-    for tld, idxs in tld_map.items():
-        for i in range(len(idxs)):
-            for j in range(i + 1, len(idxs)):
-                edges.append([idxs[i], idxs[j]])
-                edges.append([idxs[j], idxs[i]])
-
-    return {
-        'nodes':      nodes,
-        'edges':      edges if edges else [[0, 0]],
-        'features':   features,
-        'node_count': len(nodes),
-        'edge_count': len(edges)
-    }
+def build_domain_graph(urls: List[str]) -> dict:
+    """Legacy wrapper for backward compatibility."""
+    return _builder.build_graph(urls)

@@ -1,1 +1,1 @@
-# PhishGuard CNN package
+# PhishGuard AI - CNN Module

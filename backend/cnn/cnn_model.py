@@ -1,103 +1,121 @@
 # ============================================================
 # PhishGuard AI - cnn/cnn_model.py
-# ResNet50 visual classifier for phishing detection.
-# Downloads ~100MB pretrained weights on first run (ImageNet).
+# ResNet50 visual classifier for phishing screenshot detection.
 #
-# From architecture doc 3.1:
-#   Architecture: ResNet50 (ImageNet pretrained, fine-tuned head)
-#   Input:  224×224 screenshot
+# Architecture (from spec):
+#   Backbone: ResNet50 fully frozen
+#   Custom head: Linear(2048→512) → ReLU → Dropout(0.5) →
+#                Linear(512→1) → Sigmoid
+#   Input: 224×224 screenshot tensor
 #   Output: P_cnn ∈ [0,1]
-#   Weight: 0.20 in Tier 3 / 0.30 in Tier 4
-#   Latency: ~100ms (frozen backbone, only head is active)
-#
-# Preprocessing pipeline (from doc 2.3):
-#   Screenshot (bytes) → PIL.Image → Resize(224×224)
-#   → ToTensor → Normalize(ImageNet μ,σ) → [1, 3, 224, 224]
 # ============================================================
+
+from __future__ import annotations
+
+import io
+import logging
+from typing import Optional
 
 import torch
 import torch.nn as nn
 import torchvision.models as models
 import torchvision.transforms as T
 from PIL import Image
-import io
 
-NUM_CLASSES = 2  # 0 = legitimate, 1 = phishing
+logger = logging.getLogger("phishguard.cnn.model")
+
 
 class PhishCNN(nn.Module):
     """
-    ResNet50 with a custom classification head.
-    Pre-trained on ImageNet (learns general visual features),
-    then fine-tuned on phishing screenshots.
+    ResNet50 with frozen backbone and custom 2-layer binary classification head.
+    Output: P_cnn ∈ [0,1] via sigmoid.
     """
-    def __init__(self, freeze_backbone: bool = True):
+
+    def __init__(self, pretrained: bool = True) -> None:
         super().__init__()
-        # Load pretrained ResNet50
-        self.backbone = models.resnet50(weights=models.ResNet50_Weights.DEFAULT)
 
-        # Freeze backbone — only train the final classifier head
-        if freeze_backbone:
-            for param in self.backbone.parameters():
-                param.requires_grad = False
+        # Load pretrained ResNet50 backbone
+        if pretrained:
+            self.backbone = models.resnet50(weights=models.ResNet50_Weights.DEFAULT)
+        else:
+            self.backbone = models.resnet50(weights=None)
 
-        # Replace the final layer with our binary classifier
+        # Freeze entire backbone
+        for param in self.backbone.parameters():
+            param.requires_grad = False
+
+        # Replace fc with custom head: 2048 → 512 → 1 → sigmoid
         in_features = self.backbone.fc.in_features  # 2048
         self.backbone.fc = nn.Sequential(
             nn.Linear(in_features, 512),
             nn.ReLU(),
             nn.Dropout(0.5),
-            nn.Linear(512, 128),
-            nn.ReLU(),
-            nn.Dropout(0.3),
-            nn.Linear(128, NUM_CLASSES)
+            nn.Linear(512, 1),
         )
 
-    def forward(self, x):
-        return self.backbone(x)
-
-    def predict_proba(self, x) -> float:
-        """Return P_cnn ∈ [0,1] — probability that the image is a phishing page."""
-        self.eval()
-        with torch.no_grad():
-            logits = self.forward(x)
-            probs  = torch.softmax(logits, dim=1)
-            return probs[0, 1].item()  # phishing probability
-
-    def unfreeze_last_block(self):
-        """Unfreeze the last block of the ResNet backbone (layer4) for fine-tuning."""
-        for param in self.backbone.layer4.parameters():
+        # Ensure custom head is trainable
+        for param in self.backbone.fc.parameters():
             param.requires_grad = True
 
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        """
+        Forward pass.
+        Input: (batch, 3, 224, 224)
+        Output: (batch, 1) probabilities in [0, 1]
+        """
+        logits = self.backbone(x)
+        return torch.sigmoid(logits)
 
-# Image preprocessing — must match ImageNet normalization (doc 2.3)
+    def predict_proba(self, x: torch.Tensor) -> float:
+        """Return P_cnn ∈ [0,1] — probability of phishing."""
+        self.eval()
+        with torch.no_grad():
+            output = self.forward(x)
+            return output.squeeze().item()
+
+
+# ── Preprocessing pipeline (matches ImageNet normalization) ──────────
 TRANSFORM = T.Compose([
     T.Resize((224, 224)),
     T.ToTensor(),
     T.Normalize(
         mean=[0.485, 0.456, 0.406],  # ImageNet mean
-        std= [0.229, 0.224, 0.225]   # ImageNet std
-    )
+        std=[0.229, 0.224, 0.225],   # ImageNet std
+    ),
+])
+
+# Training augmentation transforms
+TRAIN_TRANSFORM = T.Compose([
+    T.Resize((224, 224)),
+    T.RandomHorizontalFlip(),
+    T.ColorJitter(brightness=0.2, contrast=0.2, saturation=0.2, hue=0.1),
+    T.RandomRotation(5),
+    T.ToTensor(),
+    T.Normalize(
+        mean=[0.485, 0.456, 0.406],
+        std=[0.229, 0.224, 0.225],
+    ),
 ])
 
 
 def preprocess_screenshot(screenshot_bytes: bytes) -> torch.Tensor:
-    """Convert raw screenshot bytes into a model-ready tensor [1, 3, 224, 224]."""
-    img = Image.open(io.BytesIO(screenshot_bytes)).convert('RGB')
-    return TRANSFORM(img).unsqueeze(0)  # shape: (1, 3, 224, 224)
+    """Convert raw screenshot bytes → model-ready tensor [1, 3, 224, 224]."""
+    img = Image.open(io.BytesIO(screenshot_bytes)).convert("RGB")
+    return TRANSFORM(img).unsqueeze(0)
 
 
-def load_cnn(weights_path: str = None) -> PhishCNN:
+def load_cnn(weights_path: Optional[str] = None) -> PhishCNN:
     """Load CNN model with optional trained weights."""
-    model = PhishCNN(freeze_backbone=True)
+    model = PhishCNN(pretrained=True)
 
     if weights_path:
         try:
-            state = torch.load(weights_path, map_location='cpu', weights_only=True)
+            state = torch.load(weights_path, map_location="cpu", weights_only=True)
             model.load_state_dict(state)
-            print(f"[PhishGuard] CNN weights loaded from {weights_path}")
+            logger.info(f"CNN weights loaded from {weights_path}")
         except Exception as e:
-            print(f"[PhishGuard] Could not load CNN weights: {e}")
-            print("[PhishGuard] Using ImageNet features only (baseline detection)")
+            logger.warning(f"Could not load CNN weights: {e}")
+            logger.info("Using ImageNet features only (baseline)")
 
     model.eval()
     return model

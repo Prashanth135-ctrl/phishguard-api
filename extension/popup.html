@@ -1,535 +1,432 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>PhishGuard AI</title>
-<style>
-  @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap');
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>PhishGuard AI</title>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
 
-  :root {
-    --bg-primary: #0b1120;
-    --bg-secondary: #111827;
-    --bg-card: rgba(17, 24, 39, 0.7);
-    --border-glass: rgba(255, 255, 255, 0.06);
-    --text-primary: #f1f5f9;
-    --text-secondary: #94a3b8;
-    --text-muted: #64748b;
-    --cyan: #00e5ff;
-    --cyan-glow: rgba(0, 229, 255, 0.15);
-    --green: #22c55e;
-    --green-glow: rgba(34, 197, 94, 0.15);
-    --red: #ef4444;
-    --red-glow: rgba(239, 68, 68, 0.15);
-    --amber: #f59e0b;
-    --amber-glow: rgba(245, 158, 11, 0.15);
-  }
+    * { margin: 0; padding: 0; box-sizing: border-box; }
 
-  * { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      --bg-primary:   #0F0F14;
+      --bg-secondary: #1A1A24;
+      --bg-card:      #22222E;
+      --bg-hover:     #2A2A38;
+      --text-primary: #EAEAF0;
+      --text-secondary: #8888A0;
+      --text-muted:   #5A5A72;
+      --accent:       #534AB7;
+      --accent-glow:  rgba(83, 74, 183, 0.35);
+      --safe:         #22C55E;
+      --safe-glow:    rgba(34, 197, 94, 0.25);
+      --danger:       #EF4444;
+      --danger-glow:  rgba(239, 68, 68, 0.25);
+      --warning:      #F59E0B;
+      --warning-glow: rgba(245, 158, 11, 0.25);
+      --border:       rgba(255,255,255,0.06);
+      --radius:       12px;
+      --radius-sm:    8px;
+    }
 
-  body {
-    font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
-    width: 380px;
-    min-height: 420px;
-    background: var(--bg-primary);
-    color: var(--text-primary);
-    overflow: hidden;
-  }
+    body {
+      width: 380px;
+      min-height: 480px;
+      max-height: 640px;
+      font-family: 'Inter', -apple-system, sans-serif;
+      background: var(--bg-primary);
+      color: var(--text-primary);
+      overflow-y: auto;
+      scrollbar-width: thin;
+      scrollbar-color: var(--bg-hover) transparent;
+    }
+    body::-webkit-scrollbar { width: 4px; }
+    body::-webkit-scrollbar-thumb { background: var(--bg-hover); border-radius: 4px; }
 
-  /* ── Subtle grid background ──────────────────────────────── */
-  body::before {
-    content: '';
-    position: fixed;
-    inset: 0;
-    background-image:
-      linear-gradient(rgba(255,255,255,0.02) 1px, transparent 1px),
-      linear-gradient(90deg, rgba(255,255,255,0.02) 1px, transparent 1px);
-    background-size: 24px 24px;
-    pointer-events: none;
-    z-index: 0;
-  }
+    /* ── Header ──────────────────────────────────────────── */
+    .header {
+      display: flex; align-items: center; gap: 10px;
+      padding: 14px 20px 10px;
+      border-bottom: 1px solid var(--border);
+    }
+    .header-logo {
+      width: 28px; height: 28px;
+      background: linear-gradient(135deg, var(--accent), #7C6BDB);
+      border-radius: var(--radius-sm);
+      display: flex; align-items: center; justify-content: center;
+      font-size: 14px;
+    }
+    .header h1 { font-size: 15px; font-weight: 700; letter-spacing: -0.3px; }
+    .header h1 span { color: var(--accent); }
+    .header-badge {
+      margin-left: auto;
+      font-size: 10px; padding: 3px 8px;
+      background: var(--bg-card); border: 1px solid var(--border);
+      border-radius: 20px; color: var(--text-secondary); font-weight: 500;
+    }
 
-  /* ── Header ──────────────────────────────────────────────── */
-  .header {
-    position: relative;
-    padding: 18px 20px;
-    display: flex;
-    align-items: center;
-    gap: 14px;
-    border-bottom: 1px solid var(--border-glass);
-    backdrop-filter: blur(12px);
-    z-index: 1;
-  }
+    /* ── URL Bar ──────────────────────────────────────────── */
+    .url-bar {
+      padding: 8px 20px;
+      background: var(--bg-secondary);
+      border-bottom: 1px solid var(--border);
+    }
+    .url-text {
+      font-size: 11px; color: var(--text-muted);
+      overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+      font-family: 'SF Mono', 'Fira Code', monospace;
+    }
 
-  .header::after {
-    content: '';
-    position: absolute;
-    bottom: 0;
-    left: 20px;
-    right: 20px;
-    height: 1px;
-    background: linear-gradient(90deg, transparent, var(--cyan), transparent);
-    opacity: 0.3;
-  }
+    /* ── Loading ──────────────────────────────────────────── */
+    .loading-container {
+      display: flex; flex-direction: column; align-items: center;
+      justify-content: center; padding: 40px 20px; gap: 14px;
+    }
+    .spinner {
+      width: 40px; height: 40px;
+      border: 3px solid var(--bg-hover);
+      border-top-color: var(--accent);
+      border-radius: 50%;
+      animation: spin 0.8s linear infinite;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    .loading-text {
+      font-size: 13px; color: var(--text-secondary);
+      animation: pulse 1.5s ease-in-out infinite;
+    }
+    @keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: 0.5; } }
 
-  .shield-icon {
-    width: 42px;
-    height: 42px;
-    border-radius: 12px;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    font-size: 22px;
-    position: relative;
-  }
+    /* ── Result Panel ────────────────────────────────────── */
+    .result-panel { padding: 16px 20px; }
 
-  .shield-icon.safe-icon {
-    background: linear-gradient(135deg, rgba(34,197,94,0.15), rgba(0,229,255,0.1));
-    border: 1px solid rgba(34,197,94,0.2);
-    color: var(--green);
-  }
-  .shield-icon.blocked-icon {
-    background: linear-gradient(135deg, rgba(239,68,68,0.15), rgba(239,68,68,0.05));
-    border: 1px solid rgba(239,68,68,0.2);
-    color: var(--red);
-  }
-  .shield-icon.scanning-icon {
-    background: linear-gradient(135deg, rgba(0,229,255,0.12), rgba(0,229,255,0.05));
-    border: 1px solid rgba(0,229,255,0.2);
-    color: var(--cyan);
-    animation: pulse-glow 2s ease-in-out infinite;
-  }
+    .result-hero {
+      display: flex; align-items: center; gap: 16px;
+      margin-bottom: 16px;
+    }
 
-  @keyframes pulse-glow {
-    0%, 100% { box-shadow: 0 0 8px rgba(0,229,255,0.1); }
-    50% { box-shadow: 0 0 20px rgba(0,229,255,0.3); }
-  }
+    .score-ring-wrap {
+      position: relative; width: 80px; height: 80px; flex-shrink: 0;
+    }
+    .score-ring-bg, .score-ring-fg {
+      fill: none; stroke-width: 6;
+    }
+    .score-ring-bg { stroke: var(--bg-hover); }
+    .score-ring-fg {
+      stroke-linecap: round;
+      transform: rotate(-90deg); transform-origin: center;
+      transition: stroke-dashoffset 1s ease, stroke 0.5s;
+      stroke-dasharray: 213; stroke-dashoffset: 213;
+    }
+    .score-label {
+      position: absolute; inset: 0;
+      display: flex; flex-direction: column;
+      align-items: center; justify-content: center;
+    }
+    .score-pct { font-size: 20px; font-weight: 700; line-height: 1; }
+    .score-sub {
+      font-size: 9px; color: var(--text-muted);
+      margin-top: 2px; text-transform: uppercase; letter-spacing: 0.5px;
+    }
 
-  .header-text h1 {
-    font-size: 17px;
-    font-weight: 700;
-    letter-spacing: -0.3px;
-    background: linear-gradient(135deg, #f1f5f9, #cbd5e1);
-    -webkit-background-clip: text;
-    -webkit-text-fill-color: transparent;
-  }
+    .shield-icon {
+      font-size: 28px;
+      animation: shieldPop 0.6s cubic-bezier(0.34, 1.56, 0.64, 1);
+    }
+    @keyframes shieldPop {
+      0% { transform: scale(0.3) rotate(-15deg); opacity: 0; }
+      60% { transform: scale(1.15) rotate(3deg); }
+      100% { transform: scale(1) rotate(0); opacity: 1; }
+    }
 
-  .header-text .version {
-    font-size: 11px;
-    color: var(--text-muted);
-    font-weight: 500;
-    margin-top: 2px;
-  }
+    .result-verdict { flex: 1; }
+    .verdict-label { font-size: 16px; font-weight: 700; line-height: 1.2; }
+    .verdict-detail { font-size: 11px; color: var(--text-secondary); margin-top: 3px; }
 
-  .status-dot {
-    width: 8px;
-    height: 8px;
-    border-radius: 50%;
-    margin-left: auto;
-    animation: blink 2s ease-in-out infinite;
-  }
-  .status-dot.live { background: var(--green); box-shadow: 0 0 8px var(--green); }
-  .status-dot.danger { background: var(--red); box-shadow: 0 0 8px var(--red); }
-  .status-dot.idle { background: var(--cyan); box-shadow: 0 0 8px var(--cyan); }
+    .status-safe { color: var(--safe); }
+    .status-danger { color: var(--danger); }
+    .status-warn { color: var(--warning); }
 
-  @keyframes blink {
-    0%, 100% { opacity: 1; }
-    50% { opacity: 0.4; }
-  }
+    /* ── Tier Rows ───────────────────────────────────────── */
+    .tier-section { margin-top: 4px; }
+    .tier-row {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      margin-bottom: 5px; overflow: hidden;
+      transition: border-color 0.2s;
+    }
+    .tier-row:hover { border-color: rgba(255,255,255,0.1); }
+    .tier-header {
+      display: flex; align-items: center;
+      padding: 8px 12px; cursor: pointer;
+      user-select: none; gap: 8px;
+    }
+    .tier-dot { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; }
+    .tier-name { font-size: 11px; font-weight: 600; flex: 1; }
+    .tier-score {
+      font-size: 11px; font-weight: 600;
+      font-family: 'SF Mono', 'Fira Code', monospace;
+    }
+    .tier-chevron {
+      font-size: 9px; color: var(--text-muted);
+      transition: transform 0.2s;
+    }
+    .tier-row.open .tier-chevron { transform: rotate(180deg); }
+    .tier-body {
+      max-height: 0; overflow: hidden;
+      transition: max-height 0.3s ease; padding: 0 12px;
+    }
+    .tier-row.open .tier-body { max-height: 200px; padding: 4px 12px 10px; }
+    .tier-detail { font-size: 10px; color: var(--text-secondary); line-height: 1.6; }
+    .flag-badge {
+      display: inline-block; padding: 1px 6px;
+      background: rgba(239,68,68,0.12); color: var(--danger);
+      border-radius: 4px; font-size: 10px; margin: 2px 2px 2px 0;
+    }
 
-  /* ── Main Content ────────────────────────────────────────── */
-  .content {
-    padding: 16px 20px;
-    position: relative;
-    z-index: 1;
-  }
+    /* ── Feedback Section ────────────────────────────────── */
+    .feedback-section {
+      padding: 0 20px 12px; margin-top: 8px;
+    }
+    .feedback-prompt {
+      font-size: 12px; color: var(--text-secondary);
+      margin-bottom: 8px; text-align: center;
+    }
+    .feedback-buttons { display: flex; gap: 8px; }
+    .fb-btn {
+      flex: 1; padding: 8px 0;
+      border: 1px solid var(--border); border-radius: var(--radius-sm);
+      background: var(--bg-card); color: var(--text-primary);
+      font-size: 13px; font-weight: 600; cursor: pointer;
+      transition: all 0.2s; font-family: inherit;
+    }
+    .fb-btn:hover { background: var(--bg-hover); }
+    .fb-btn-correct:hover { border-color: var(--safe); background: rgba(34,197,94,0.08); }
+    .fb-btn-wrong:hover { border-color: var(--danger); background: rgba(239,68,68,0.08); }
+    .fb-btn.selected {
+      opacity: 1 !important;
+    }
+    .fb-btn.dimmed {
+      opacity: 0.3; pointer-events: none;
+    }
+    .fb-btn-correct.selected {
+      border-color: var(--safe); background: rgba(34,197,94,0.15);
+      color: var(--safe);
+    }
+    .fb-btn-wrong.selected {
+      border-color: var(--danger); background: rgba(239,68,68,0.15);
+      color: var(--danger);
+    }
 
-  /* ── Status Card ─────────────────────────────────────────── */
-  .status-card {
-    border-radius: 16px;
-    padding: 20px;
-    margin-bottom: 14px;
-    border: 1px solid var(--border-glass);
-    backdrop-filter: blur(8px);
-    position: relative;
-    overflow: hidden;
-    animation: fadeSlideIn 0.35s ease-out;
-  }
+    .thank-you {
+      display: none; text-align: center; padding: 10px;
+      font-size: 12px; color: var(--safe);
+      animation: slideDown 0.3s ease;
+    }
+    .thank-you.show { display: block; }
+    @keyframes slideDown {
+      from { opacity: 0; transform: translateY(-6px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
 
-  @keyframes fadeSlideIn {
-    from { opacity: 0; transform: translateY(8px); }
-    to { opacity: 1; transform: translateY(0); }
-  }
+    /* ── Retraining Status ───────────────────────────────── */
+    .retrain-section {
+      padding: 8px 20px 12px;
+      border-top: 1px solid var(--border);
+      margin-top: 4px;
+    }
+    .retrain-row {
+      display: flex; align-items: center; gap: 6px;
+      font-size: 11px; color: var(--text-muted);
+      margin-bottom: 4px;
+    }
+    .retrain-row .icon { font-size: 12px; }
+    .retrain-progress {
+      height: 3px; background: var(--bg-hover);
+      border-radius: 2px; margin: 6px 0 4px;
+      overflow: hidden;
+    }
+    .retrain-progress-bar {
+      height: 100%; background: linear-gradient(90deg, var(--accent), #7C6BDB);
+      border-radius: 2px; transition: width 0.5s ease;
+    }
 
-  .status-card.safe-card {
-    background: linear-gradient(135deg, rgba(34,197,94,0.08), rgba(17,24,39,0.9));
-    border-color: rgba(34,197,94,0.15);
-  }
-  .status-card.blocked-card {
-    background: linear-gradient(135deg, rgba(239,68,68,0.1), rgba(17,24,39,0.9));
-    border-color: rgba(239,68,68,0.2);
-  }
-  .status-card.blocked-card::before {
-    content: '';
-    position: absolute;
-    inset: -1px;
-    border-radius: 16px;
-    padding: 1px;
-    background: linear-gradient(135deg, rgba(239,68,68,0.4), transparent, rgba(239,68,68,0.2));
-    mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
-    mask-composite: exclude;
-    -webkit-mask-composite: xor;
-    pointer-events: none;
-    animation: borderPulse 3s ease-in-out infinite;
-  }
-  @keyframes borderPulse {
-    0%, 100% { opacity: 0.5; }
-    50% { opacity: 1; }
-  }
-  .status-card.scanning-card {
-    background: linear-gradient(135deg, rgba(0,229,255,0.05), rgba(17,24,39,0.9));
-    border-color: rgba(0,229,255,0.1);
-  }
+    /* ── Session Stats ───────────────────────────────────── */
+    .stats-row {
+      display: flex; justify-content: space-between;
+      padding: 6px 20px;
+      border-top: 1px solid var(--border);
+      font-size: 11px; color: var(--text-muted);
+    }
 
-  .card-top {
-    display: flex;
-    align-items: flex-start;
-    justify-content: space-between;
-    gap: 16px;
-  }
+    /* ── Blocked Overlay ─────────────────────────────────── */
+    .blocked-overlay {
+      display: none; padding: 28px 24px; text-align: center;
+    }
+    .blocked-overlay.show {
+      display: flex; flex-direction: column;
+      align-items: center; gap: 10px;
+    }
+    .blocked-shield { font-size: 48px; animation: shieldPop 0.6s ease; }
+    .blocked-title { font-size: 18px; font-weight: 700; color: var(--danger); }
+    .blocked-url {
+      font-size: 11px; color: var(--text-muted);
+      word-break: break-all; max-width: 300px;
+    }
+    .blocked-method { font-size: 12px; color: var(--text-secondary); }
+    .proceed-btn {
+      margin-top: 8px; padding: 8px 20px;
+      background: transparent; border: 1px solid rgba(239,68,68,0.3);
+      border-radius: var(--radius-sm); color: var(--text-secondary);
+      font-size: 12px; cursor: pointer; font-family: inherit;
+      transition: all 0.2s;
+    }
+    .proceed-btn:hover {
+      background: rgba(239,68,68,0.08);
+      border-color: var(--danger); color: var(--danger);
+    }
 
-  .card-info { flex: 1; }
-
-  .status-label {
-    font-size: 11px;
-    font-weight: 600;
-    text-transform: uppercase;
-    letter-spacing: 1.5px;
-    margin-bottom: 6px;
-  }
-  .safe-card .status-label { color: var(--green); }
-  .blocked-card .status-label { color: var(--red); }
-  .scanning-card .status-label { color: var(--cyan); }
-
-  .status-title {
-    font-size: 18px;
-    font-weight: 700;
-    letter-spacing: -0.3px;
-    line-height: 1.3;
-  }
-
-  .status-url {
-    font-size: 12px;
-    color: var(--text-muted);
-    font-family: 'SF Mono', 'Fira Code', monospace;
-    margin-top: 8px;
-    word-break: break-all;
-    line-height: 1.4;
-  }
-  .blocked-card .status-url {
-    text-decoration: line-through;
-    text-decoration-color: rgba(239,68,68,0.5);
-  }
-
-  .status-detail {
-    font-size: 12px;
-    color: var(--text-secondary);
-    margin-top: 6px;
-    line-height: 1.5;
-  }
-
-  /* ── Threat Ring (circular gauge) ────────────────────────── */
-  .threat-ring {
-    width: 72px;
-    height: 72px;
-    flex-shrink: 0;
-    position: relative;
-  }
-
-  .threat-ring svg {
-    width: 72px;
-    height: 72px;
-    transform: rotate(-90deg);
-  }
-
-  .threat-ring .ring-bg {
-    fill: none;
-    stroke: rgba(255,255,255,0.06);
-    stroke-width: 5;
-  }
-
-  .threat-ring .ring-fill {
-    fill: none;
-    stroke-width: 5;
-    stroke-linecap: round;
-    stroke-dasharray: 188.5;
-    stroke-dashoffset: 188.5;
-    transition: stroke-dashoffset 1.2s ease-out;
-    filter: drop-shadow(0 0 4px currentColor);
-  }
-  .safe-ring .ring-fill { stroke: var(--green); color: var(--green); }
-  .blocked-ring .ring-fill { stroke: var(--red); color: var(--red); }
-  .scanning-ring .ring-fill { stroke: var(--cyan); color: var(--cyan); animation: spin-ring 2s linear infinite; }
-
-  @keyframes spin-ring {
-    from { stroke-dashoffset: 188.5; }
-    to { stroke-dashoffset: 47.1; }
-  }
-
-  .ring-text {
-    position: absolute;
-    inset: 0;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-  }
-
-  .ring-percent {
-    font-size: 16px;
-    font-weight: 800;
-    line-height: 1;
-  }
-  .safe-ring .ring-percent { color: var(--green); }
-  .blocked-ring .ring-percent { color: var(--red); }
-  .scanning-ring .ring-percent { color: var(--cyan); }
-
-  .ring-label {
-    font-size: 8px;
-    text-transform: uppercase;
-    letter-spacing: 1px;
-    color: var(--text-muted);
-    margin-top: 2px;
-    font-weight: 600;
-  }
-
-  /* ── Threat Flags / Model Badges ─────────────────────────── */
-  .flags-section {
-    margin-top: 14px;
-  }
-
-  .flags-title {
-    font-size: 10px;
-    font-weight: 600;
-    text-transform: uppercase;
-    letter-spacing: 1.2px;
-    color: var(--text-muted);
-    margin-bottom: 8px;
-  }
-
-  .flags-wrap {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 6px;
-  }
-
-  .flag-pill {
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
-    padding: 5px 10px;
-    border-radius: 8px;
-    font-size: 11px;
-    font-weight: 500;
-    border: 1px solid var(--border-glass);
-    backdrop-filter: blur(4px);
-    animation: fadeSlideIn 0.4s ease-out both;
-  }
-
-  .flag-pill:nth-child(2) { animation-delay: 0.05s; }
-  .flag-pill:nth-child(3) { animation-delay: 0.1s; }
-  .flag-pill:nth-child(4) { animation-delay: 0.15s; }
-
-  .flag-pill.danger {
-    background: rgba(239,68,68,0.08);
-    border-color: rgba(239,68,68,0.2);
-    color: #fca5a5;
-  }
-  .flag-pill.success {
-    background: rgba(34,197,94,0.08);
-    border-color: rgba(34,197,94,0.15);
-    color: #86efac;
-  }
-  .flag-pill.info {
-    background: rgba(0,229,255,0.06);
-    border-color: rgba(0,229,255,0.12);
-    color: #67e8f9;
-  }
-
-  .flag-dot {
-    width: 5px;
-    height: 5px;
-    border-radius: 50%;
-    flex-shrink: 0;
-  }
-  .danger .flag-dot { background: var(--red); box-shadow: 0 0 4px var(--red); }
-  .success .flag-dot { background: var(--green); box-shadow: 0 0 4px var(--green); }
-  .info .flag-dot { background: var(--cyan); box-shadow: 0 0 4px var(--cyan); }
-
-  /* ── Model bar ───────────────────────────────────────────── */
-  .model-bar {
-    display: flex;
-    gap: 8px;
-    margin-top: 14px;
-    animation: fadeSlideIn 0.5s ease-out 0.2s both;
-  }
-
-  .model-chip {
-    flex: 1;
-    text-align: center;
-    padding: 8px 6px;
-    border-radius: 10px;
-    border: 1px solid var(--border-glass);
-    backdrop-filter: blur(4px);
-    background: rgba(17,24,39,0.5);
-  }
-
-  .model-chip .model-name {
-    font-size: 10px;
-    font-weight: 700;
-    text-transform: uppercase;
-    letter-spacing: 1px;
-    color: var(--text-secondary);
-  }
-
-  .model-chip .model-status {
-    font-size: 14px;
-    margin-top: 3px;
-  }
-
-  .model-chip.active { border-color: rgba(34,197,94,0.2); }
-  .model-chip.active .model-name { color: var(--green); }
-  .model-chip.inactive { border-color: rgba(100,116,139,0.15); }
-  .model-chip.inactive .model-name { color: var(--text-muted); }
-
-  /* ── Tier badge ──────────────────────────────────────────── */
-  .tier-badge {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    margin-top: 12px;
-    padding: 5px 12px;
-    border-radius: 8px;
-    font-size: 11px;
-    font-weight: 500;
-    background: rgba(255,255,255,0.04);
-    border: 1px solid var(--border-glass);
-    color: var(--text-secondary);
-  }
-
-  .tier-badge .tier-num {
-    font-weight: 700;
-    color: var(--cyan);
-  }
-
-  /* ── Proceed Anyway button ───────────────────────────────── */
-  .proceed-btn {
-    width: 100%;
-    margin-top: 14px;
-    padding: 11px;
-    background: transparent;
-    border: 1px solid rgba(239,68,68,0.3);
-    border-radius: 10px;
-    color: #fca5a5;
-    font-family: 'Inter', sans-serif;
-    font-size: 12px;
-    font-weight: 600;
-    cursor: pointer;
-    transition: all 0.25s ease;
-    letter-spacing: 0.2px;
-  }
-  .proceed-btn:hover {
-    background: rgba(239,68,68,0.08);
-    border-color: rgba(239,68,68,0.5);
-    color: #fee2e2;
-  }
-
-  /* ── Footer ──────────────────────────────────────────────── */
-  .footer {
-    padding: 12px 20px;
-    border-top: 1px solid var(--border-glass);
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    position: relative;
-    z-index: 1;
-  }
-
-  .footer-left {
-    font-size: 10px;
-    color: var(--text-muted);
-    font-weight: 500;
-  }
-
-  .footer-models {
-    display: flex;
-    gap: 10px;
-    font-size: 10px;
-    font-weight: 600;
-    color: var(--text-muted);
-  }
-
-  .footer-models span {
-    opacity: 0.6;
-    transition: opacity 0.2s;
-  }
-  .footer-models span:hover { opacity: 1; }
-  .footer-divider { opacity: 0.2 !important; }
-</style>
+    .offline-banner {
+      display: none; padding: 8px 16px;
+      background: rgba(245, 158, 11, 0.08);
+      border: 1px solid rgba(245, 158, 11, 0.2);
+      border-radius: var(--radius-sm);
+      margin: 8px 20px 0; font-size: 11px;
+      color: var(--warning); text-align: center;
+    }
+    .offline-banner.show { display: block; }
+  </style>
 </head>
 <body>
 
-<!-- Header - dynamically colored by state -->
-<div class="header" id="header">
-  <div class="shield-icon scanning-icon" id="shield-icon">🛡</div>
-  <div class="header-text">
-    <h1>PhishGuard AI</h1>
-    <div class="version">Multi-Modal Threat Detection v2.0</div>
+  <!-- Header -->
+  <div class="header">
+    <div class="header-logo">🛡️</div>
+    <h1>Phish<span>Guard</span> AI</h1>
+    <span class="header-badge" id="versionBadge">v3.0</span>
   </div>
-  <div class="status-dot idle" id="status-dot"></div>
-</div>
 
-<!-- Main content area - populated by JS -->
-<div class="content" id="status-area">
-  <!-- Default scanning state -->
-  <div class="status-card scanning-card">
-    <div class="card-top">
-      <div class="card-info">
-        <div class="status-label">Monitoring</div>
-        <div class="status-title">Scanning Active</div>
-        <div class="status-detail">Navigate to any website to analyze it in real-time using our AI ensemble.</div>
-      </div>
-      <div class="threat-ring scanning-ring">
-        <svg viewBox="0 0 72 72">
-          <circle class="ring-bg" cx="36" cy="36" r="30"/>
-          <circle class="ring-fill" cx="36" cy="36" r="30"/>
+  <!-- URL Bar -->
+  <div class="url-bar">
+    <div class="url-text" id="currentUrl">Analyzing...</div>
+  </div>
+
+  <!-- Server offline banner -->
+  <div class="offline-banner" id="offlineBanner">
+    ⚠️ Server offline — local heuristic only
+  </div>
+
+  <!-- Loading State -->
+  <div class="loading-container" id="loadingState">
+    <div class="spinner"></div>
+    <div class="loading-text">Analyzing with AI ensemble...</div>
+  </div>
+
+  <!-- Result Panel -->
+  <div class="result-panel" id="resultPanel" style="display:none;">
+    <div class="result-hero">
+      <div class="score-ring-wrap">
+        <svg width="80" height="80" viewBox="0 0 80 80">
+          <circle class="score-ring-bg" cx="40" cy="40" r="34" />
+          <circle class="score-ring-fg" id="scoreRing" cx="40" cy="40" r="34" />
         </svg>
-        <div class="ring-text">
-          <div class="ring-percent">—</div>
-          <div class="ring-label">Threat</div>
+        <div class="score-label">
+          <div class="score-pct" id="scorePct">0%</div>
+          <div class="score-sub" id="scoreSub">RISK</div>
         </div>
       </div>
+      <div style="display:flex; flex-direction:column; align-items:center; gap:4px">
+        <div class="shield-icon" id="shieldIcon">🛡️</div>
+      </div>
+      <div class="result-verdict">
+        <div class="verdict-label" id="verdictLabel">Analyzing</div>
+        <div class="verdict-detail" id="verdictDetail">Please wait...</div>
+      </div>
     </div>
-    <div class="model-bar">
-      <div class="model-chip active"><div class="model-name">BERT</div><div class="model-status">✓</div></div>
-      <div class="model-chip active"><div class="model-name">GNN</div><div class="model-status">✓</div></div>
-      <div class="model-chip active"><div class="model-name">CNN</div><div class="model-status">✓</div></div>
+
+    <!-- Tier Rows -->
+    <div class="tier-section" id="tierSection">
+      <div class="tier-row" data-tier="1">
+        <div class="tier-header" onclick="toggleTier(this)">
+          <div class="tier-dot" id="t1Dot"></div>
+          <div class="tier-name">Tier 1 · Whitelist</div>
+          <div class="tier-score" id="t1Score">—</div>
+          <div class="tier-chevron">▼</div>
+        </div>
+        <div class="tier-body"><div class="tier-detail" id="t1Detail">O(1) domain lookup</div></div>
+      </div>
+      <div class="tier-row" data-tier="2">
+        <div class="tier-header" onclick="toggleTier(this)">
+          <div class="tier-dot" id="t2Dot"></div>
+          <div class="tier-name">Tier 2 · Heuristics</div>
+          <div class="tier-score" id="t2Score">—</div>
+          <div class="tier-chevron">▼</div>
+        </div>
+        <div class="tier-body"><div class="tier-detail" id="t2Detail">15 regex/math signals</div></div>
+      </div>
+      <div class="tier-row" data-tier="3">
+        <div class="tier-header" onclick="toggleTier(this)">
+          <div class="tier-dot" id="t3Dot"></div>
+          <div class="tier-name">Tier 3 · BERT + GNN</div>
+          <div class="tier-score" id="t3Score">—</div>
+          <div class="tier-chevron">▼</div>
+        </div>
+        <div class="tier-body"><div class="tier-detail" id="t3Detail">Parallel NLP + graph analysis</div></div>
+      </div>
+      <div class="tier-row" data-tier="4">
+        <div class="tier-header" onclick="toggleTier(this)">
+          <div class="tier-dot" id="t4Dot"></div>
+          <div class="tier-name">Tier 4 · CNN Visual</div>
+          <div class="tier-score" id="t4Score">—</div>
+          <div class="tier-chevron">▼</div>
+        </div>
+        <div class="tier-body"><div class="tier-detail" id="t4Detail">Screenshot + brand detection</div></div>
+      </div>
     </div>
   </div>
-</div>
 
-<!-- Footer -->
-<div class="footer">
-  <div class="footer-left">Protected by AI</div>
-  <div class="footer-models">
-    <span>BERT</span>
-    <span class="footer-divider">|</span>
-    <span>GNN</span>
-    <span class="footer-divider">|</span>
-    <span>CNN</span>
+  <!-- Feedback Section -->
+  <div class="feedback-section" id="feedbackSection" style="display:none;">
+    <div class="feedback-prompt">Was this correct?</div>
+    <div class="feedback-buttons">
+      <button class="fb-btn fb-btn-correct" id="btnCorrect">👍 Correct</button>
+      <button class="fb-btn fb-btn-wrong" id="btnWrong">👎 Incorrect</button>
+    </div>
+    <div class="thank-you" id="thankYou">✓ Thanks! Helps us improve 🎯</div>
   </div>
-</div>
 
-<script src="popup.js"></script>
+  <!-- Retraining Status -->
+  <div class="retrain-section" id="retrainSection" style="display:none;">
+    <div class="retrain-row">
+      <span class="icon">🔄</span>
+      <span id="retrainStatus">Next retrain: calculating...</span>
+    </div>
+    <div class="retrain-progress">
+      <div class="retrain-progress-bar" id="retrainProgressBar" style="width: 0%"></div>
+    </div>
+    <div class="retrain-row">
+      <span class="icon">📈</span>
+      <span id="retrainLast">No retraining yet</span>
+    </div>
+  </div>
+
+  <!-- Session Stats -->
+  <div class="stats-row" id="statsRow" style="display:none;">
+    <span id="statScanned">📊 0 scanned</span>
+    <span id="statFeedback">💬 0 feedback</span>
+    <span id="statVersion">🏷️ v0</span>
+  </div>
+
+  <!-- Blocked Page Overlay -->
+  <div class="blocked-overlay" id="blockedOverlay">
+    <div class="blocked-shield">🚨</div>
+    <div class="blocked-title">Phishing Detected!</div>
+    <div class="blocked-url" id="blockedUrl"></div>
+    <div class="blocked-method" id="blockedMethod"></div>
+    <button class="proceed-btn" id="proceedBtn">Proceed Anyway (Unsafe)</button>
+  </div>
+
+  <script src="popup.js"></script>
 </body>
 </html>

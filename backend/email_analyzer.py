@@ -13,7 +13,8 @@ from email import policy
 from email.parser import BytesParser, Parser
 
 # Reuse the NLP analyzer from bert_analyzer
-from bert_analyzer import analyze_text as bert_analyze_text, _classifier, _use_bert
+from bert_analyzer import analyze_text as bert_analyze_text, _ensure_bert_loaded
+import bert_analyzer
 
 print("[PhishGuard] Email analyzer initialized (reusing shared NLP)")
 
@@ -136,8 +137,9 @@ def bert_score(text: str) -> float:
     if not text.strip():
         return 0.1
     try:
-        if _use_bert and _classifier is not None:
-            result = _classifier(text[:512])[0]
+        _ensure_bert_loaded()
+        if bert_analyzer._use_bert and bert_analyzer._classifier is not None:
+            result = bert_analyzer._classifier(text[:512])[0]
             label  = result['label'].upper()
             score  = result['score']
             return score if ('SPAM' in label or label == 'LABEL_1') else 1 - score

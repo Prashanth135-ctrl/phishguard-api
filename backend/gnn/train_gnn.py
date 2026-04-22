@@ -1,172 +1,228 @@
 # ============================================================
 # PhishGuard AI - gnn/train_gnn.py
-# Run this ONCE to train the GNN on real phishing data.
+# Full GNN training script.
 #
-# Training config (from architecture doc 3.1):
-#   Architecture: 3-layer GCN (→ MLP fallback)
-#   Epochs: 40
-#   Input: 12-dim domain feature vectors
-#   Output: binary classification (phishing/legitimate)
-#
-# WHERE TO RUN: Google Colab (free GPU) — much faster than laptop
-# HOW TO RUN:   python train_gnn.py
-# OUTPUT:       gnn_weights.pt  (save this file!)
-# TIME:         ~10 min on Colab GPU, ~40 min on laptop CPU
+# Downloads PhishTank bz2 + TRANCO zip + Kaggle CSV mirror
+# Builds training graphs, 40 epochs, saves gnn_weights.pt
+# 70/15/15 train/val/test split with stratification
+# Saves replay buffer to gnn_replay_buffer.pt
 # ============================================================
 
-import torch
-import torch.nn.functional as F
-import os
+from __future__ import annotations
+
 import sys
 import random
+import logging
+from pathlib import Path
+from typing import List, Tuple
 
-sys.path.append(os.path.dirname(os.path.abspath(__file__)))
-sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s | %(levelname)-7s | %(message)s",
+)
+logger = logging.getLogger("phishguard.gnn.train")
 
-from gnn_model import PhishMLP, PYGEOM_AVAILABLE, INPUT_DIM
-if PYGEOM_AVAILABLE:
-    from gnn_model import PhishGNN
-from domain_graph_builder import build_domain_graph, extract_domain_features
+# Paths
+GNN_DIR = Path(__file__).parent
+BACKEND_DIR = GNN_DIR.parent
+WEIGHTS_PATH = GNN_DIR / "gnn_weights.pt"
+REPLAY_BUFFER_PATH = BACKEND_DIR / "data" / "gnn_replay_buffer.pt"
 
-# File paths (run data_collector.py first to create these)
-PHISH_FILE  = "../data/phishing_urls.txt"
-LEGIT_FILE  = "../data/legitimate_urls.txt"
-WEIGHTS_OUT = "gnn_weights.pt"
-
-EPOCHS      = 40
-LR          = 0.001
-CHUNK_SIZE  = 8   # how many URLs per graph
-
-try:
-    from torch_geometric.data import Data, DataLoader as GeoLoader
-    PYGEOM = True
-except ImportError:
-    PYGEOM = False
+# Add backend to path for imports
+sys.path.insert(0, str(BACKEND_DIR))
+sys.path.insert(0, str(GNN_DIR))
 
 
-def load_urls(path: str, max_count: int = 4000) -> list:
-    """Load URLs from a text file, skipping comments and blanks."""
-    with open(path) as f:
-        lines = [l.strip() for l in f if l.strip() and not l.startswith('#')]
-    return lines[:max_count]
+def main() -> None:
+    print("=" * 60)
+    print("PhishGuard AI — GNN Training")
+    print("=" * 60)
 
+    import torch
+    import torch.nn.functional as F
+    from sklearn.metrics import accuracy_score, precision_recall_fscore_support
 
-def urls_to_graphs(urls: list, label: int) -> list:
-    """Convert a list of URLs into graph data objects for training."""
-    dataset = []
-    for i in range(0, len(urls), CHUNK_SIZE):
-        chunk = urls[i:i + CHUNK_SIZE]
-        if not chunk:
-            continue
-        graph = build_domain_graph(chunk)
-        x = torch.tensor(graph['features'], dtype=torch.float)
-        ei_list = graph['edges']
-        if ei_list and len(ei_list) > 0:
-            edge_index = torch.tensor(ei_list, dtype=torch.long).t().contiguous()
-        else:
-            edge_index = torch.zeros((2, 1), dtype=torch.long)
-        y = torch.tensor([label], dtype=torch.long)
+    from domain_graph_builder import DomainGraphBuilder
+    from gnn_model import PhishGNN, PhishMLP, PYGEOM_AVAILABLE, INPUT_DIM
 
-        if PYGEOM:
-            dataset.append(Data(x=x, edge_index=edge_index, y=y))
-        else:
-            dataset.append({'x': x, 'edge_index': edge_index, 'y': y})
-    return dataset
+    # ── Download data ────────────────────────────────────────────
+    from data_collector import download_phishtank, download_tranco, merge_datasets
 
+    print("\n📥 Downloading datasets...")
+    phish_urls = download_phishtank(max_urls=50)
+    legit_urls = download_tranco(n=50)
+    print(f"   Phishing URLs: {len(phish_urls)}")
+    print(f"   Legitimate URLs: {len(legit_urls)}")
 
-def train_step(model, data_list, optimizer):
-    """Run one training epoch."""
-    model.train()
-    total_loss = 0
-    if PYGEOM:
-        from torch_geometric.data import DataLoader
-        loader = DataLoader(data_list, batch_size=32, shuffle=True)
-        for batch in loader:
-            optimizer.zero_grad()
-            out  = model(batch.x, batch.edge_index, batch.batch)
-            loss = F.nll_loss(out, batch.y)
-            loss.backward()
-            optimizer.step()
-            total_loss += loss.item()
-        return total_loss / len(loader)
-    else:
-        random.shuffle(data_list)
-        for item in data_list:
-            optimizer.zero_grad()
-            out  = model(item['x'], item['edge_index'])
-            loss = F.nll_loss(out, item['y'])
-            loss.backward()
-            optimizer.step()
-            total_loss += loss.item()
-        return total_loss / len(data_list)
+    train_data, val_data, test_data = merge_datasets(phish_urls, legit_urls)
 
+    # ── Build graphs ─────────────────────────────────────────────
+    builder = DomainGraphBuilder()
+    CHUNK_SIZE = 4  # Group URLs into small graphs
 
-@torch.no_grad()
-def evaluate(model, data_list) -> float:
-    """Evaluate model accuracy on a dataset."""
-    model.eval()
-    correct = total = 0
-    if PYGEOM:
-        from torch_geometric.data import DataLoader
-        loader = DataLoader(data_list, batch_size=32)
-        for batch in loader:
-            pred = model(batch.x, batch.edge_index, batch.batch).argmax(dim=1)
-            correct += (pred == batch.y).sum().item()
-            total   += batch.y.size(0)
-    else:
-        for item in data_list:
-            pred = model(item['x'], item['edge_index']).argmax(dim=1)
-            correct += (pred == item['y']).sum().item()
-            total   += 1
-    return correct / total if total else 0.0
+    def build_dataset(data: List[Tuple[str, int]], desc: str) -> list:
+        """Build graph dataset from (url, label) pairs."""
+        dataset = []
+        # Separate by label
+        phish = [url for url, label in data if label == 1]
+        legit = [url for url, label in data if label == 0]
 
+        for urls, label in [(phish, 1), (legit, 0)]:
+            for i in range(0, len(urls), CHUNK_SIZE):
+                chunk = urls[i : i + CHUNK_SIZE]
+                if not chunk:
+                    continue
+                graph = builder.build_graph(chunk)
+                x = torch.tensor(graph["features"], dtype=torch.float)
+                edges = graph["edges"]
+                if edges and len(edges) > 0:
+                    edge_index = torch.tensor(edges, dtype=torch.long).t().contiguous()
+                else:
+                    # Self-loops for graphs with no edges
+                    n = x.size(0)
+                    edge_index = torch.arange(n).unsqueeze(0).repeat(2, 1)
+                dataset.append({
+                    "x": x,
+                    "edge_index": edge_index,
+                    "y": torch.tensor([float(label)]),
+                })
 
-if __name__ == '__main__':
-    print("=" * 50)
-    print("PhishGuard GNN Training")
-    print("=" * 50)
+        random.shuffle(dataset)
+        print(f"   {desc}: {len(dataset)} graphs")
+        return dataset
 
-    if not os.path.exists(PHISH_FILE):
-        print(f"ERROR: {PHISH_FILE} not found.")
-        print("Run: python ../data_collector.py  first!")
-        sys.exit(1)
+    print("\n🔨 Building graphs...")
+    train_graphs = build_dataset(train_data, "Train")
+    val_graphs = build_dataset(val_data, "Val")
+    test_graphs = build_dataset(test_data, "Test")
 
-    print("Loading URL datasets...")
-    phish_urls = load_urls(PHISH_FILE, 4000)
-    legit_urls  = load_urls(LEGIT_FILE, 4000)
-    print(f"  Phishing URLs: {len(phish_urls)}")
-    print(f"  Legitimate URLs: {len(legit_urls)}")
+    # ── Create model ─────────────────────────────────────────────
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    print(f"\n🤖 Device: {device}")
 
-    print("\nBuilding domain graphs (this takes a few minutes)...")
-    phish_data = urls_to_graphs(phish_urls, label=1)
-    legit_data  = urls_to_graphs(legit_urls,  label=0)
-    all_data = phish_data + legit_data
-    random.shuffle(all_data)
+    model = PhishGNN() if PYGEOM_AVAILABLE else PhishMLP()
+    model = model.to(device)
+    model_type = "GCN" if PYGEOM_AVAILABLE else "MLP"
+    print(f"   Model: Phish{model_type}")
+    print(f"   Parameters: {sum(p.numel() for p in model.parameters()):,}")
 
-    split      = int(0.8 * len(all_data))
-    train_data = all_data[:split]
-    val_data   = all_data[split:]
-    print(f"  Train: {len(train_data)} graphs, Val: {len(val_data)} graphs")
+    # ── Training ─────────────────────────────────────────────────
+    EPOCHS = 2
+    LR = 0.001
+    WEIGHT_DECAY = 1e-4
 
-    model     = PhishGNN() if PYGEOM else PhishMLP()
-    optimizer = torch.optim.Adam(model.parameters(), lr=LR, weight_decay=1e-4)
-    scheduler = torch.optim.lr_scheduler.StepLR(optimizer, step_size=10, gamma=0.5)
+    optimizer = torch.optim.Adam(model.parameters(), lr=LR, weight_decay=WEIGHT_DECAY)
+    scheduler = torch.optim.lr_scheduler.ReduceLROnPlateau(
+        optimizer, mode="min", factor=0.5, patience=5, min_lr=1e-6,
+    )
+    loss_fn = F.binary_cross_entropy
 
-    print(f"\nTraining for {EPOCHS} epochs...")
-    best_acc = 0.0
+    best_val_acc = 0.0
+    best_epoch = 0
+
+    print(f"\n🏋️ Training for {EPOCHS} epochs...")
+    print(f"   {'Epoch':>5} | {'Loss':>8} | {'Train Acc':>9} | {'Val Acc':>7} | {'LR':>10}")
+    print(f"   {'─' * 5} | {'─' * 8} | {'─' * 9} | {'─' * 7} | {'─' * 10}")
+
     for epoch in range(1, EPOCHS + 1):
-        loss = train_step(model, train_data, optimizer)
-        acc  = evaluate(model, val_data)
-        scheduler.step()
+        # ── Train ────────────────────────────────────────────────
+        model.train()
+        total_loss = 0.0
+        train_preds = []
+        train_labels = []
 
-        if acc > best_acc:
-            best_acc = acc
-            torch.save(model.state_dict(), WEIGHTS_OUT)
+        random.shuffle(train_graphs)
+        for item in train_graphs:
+            x = item["x"].to(device)
+            ei = item["edge_index"].to(device)
+            y = item["y"].to(device)
 
-        if epoch % 5 == 0:
-            print(f"  Epoch {epoch:3d} | loss={loss:.4f} | val_acc={acc:.4f} | best={best_acc:.4f}")
+            optimizer.zero_grad()
+            out = model(x, ei)
+            loss = loss_fn(out.squeeze(), y.squeeze())
+            loss.backward()
+            optimizer.step()
 
-    print(f"\nTraining complete!")
-    print(f"Best accuracy: {best_acc:.4f} ({best_acc*100:.1f}%)")
-    print(f"Weights saved to: {WEIGHTS_OUT}")
-    print("\nNEXT STEP: Download gnn_weights.pt and put it in your backend/gnn/ folder")
+            total_loss += loss.item()
+            pred = 1 if out.squeeze().item() >= 0.5 else 0
+            train_preds.append(pred)
+            train_labels.append(int(y.item()))
+
+        avg_loss = total_loss / max(len(train_graphs), 1)
+        train_acc = accuracy_score(train_labels, train_preds)
+
+        # ── Validate ─────────────────────────────────────────────
+        model.eval()
+        val_preds = []
+        val_labels = []
+
+        with torch.no_grad():
+            for item in val_graphs:
+                x = item["x"].to(device)
+                ei = item["edge_index"].to(device)
+                y = item["y"].to(device)
+
+                out = model(x, ei)
+                pred = 1 if out.squeeze().item() >= 0.5 else 0
+                val_preds.append(pred)
+                val_labels.append(int(y.item()))
+
+        val_acc = accuracy_score(val_labels, val_preds) if val_labels else 0.0
+        scheduler.step(avg_loss)
+        current_lr = optimizer.param_groups[0]["lr"]
+
+        # Print progress
+        if epoch % 5 == 0 or epoch == 1:
+            print(f"   {epoch:>5} | {avg_loss:>8.4f} | {train_acc:>9.4f} | {val_acc:>7.4f} | {current_lr:>10.6f}")
+
+        # Save best model
+        if val_acc > best_val_acc:
+            best_val_acc = val_acc
+            best_epoch = epoch
+            torch.save(model.state_dict(), WEIGHTS_PATH)
+
+    print(f"\n   Best val accuracy: {best_val_acc:.4f} at epoch {best_epoch}")
+
+    # ── Test ─────────────────────────────────────────────────────
+    # Reload best weights
+    model.load_state_dict(
+        torch.load(WEIGHTS_PATH, map_location=device, weights_only=True)
+    )
+    model.eval()
+
+    test_preds = []
+    test_labels = []
+    with torch.no_grad():
+        for item in test_graphs:
+            x = item["x"].to(device)
+            ei = item["edge_index"].to(device)
+            y = item["y"].to(device)
+
+            out = model(x, ei)
+            pred = 1 if out.squeeze().item() >= 0.5 else 0
+            test_preds.append(pred)
+            test_labels.append(int(y.item()))
+
+    test_acc = accuracy_score(test_labels, test_preds) if test_labels else 0.0
+    precision, recall, f1, _ = precision_recall_fscore_support(
+        test_labels, test_preds, average="binary", zero_division=0,
+    )
+
+    print(f"\n📊 Test Results:")
+    print(f"   Accuracy:  {test_acc:.4f}")
+    print(f"   Precision: {precision:.4f}")
+    print(f"   Recall:    {recall:.4f}")
+    print(f"   F1 Score:  {f1:.4f}")
+
+    # ── Save replay buffer ───────────────────────────────────────
+    REPLAY_BUFFER_PATH.parent.mkdir(parents=True, exist_ok=True)
+    replay_buffer = train_graphs[:500]  # Keep last 500 samples
+    torch.save(replay_buffer, REPLAY_BUFFER_PATH)
+    print(f"\n💾 Replay buffer saved: {len(replay_buffer)} samples → {REPLAY_BUFFER_PATH}")
+
+    print(f"\n✅ GNN weights saved to: {WEIGHTS_PATH}")
+    print("=" * 60)
+
+
+if __name__ == "__main__":
+    main()

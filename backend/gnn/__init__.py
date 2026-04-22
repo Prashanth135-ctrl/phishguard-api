@@ -1,1 +1,1 @@
-# PhishGuard GNN package
+# PhishGuard AI - GNN Module
